@@ -63,7 +63,7 @@ export function trackArt() {
     [0, 1, 2, 3, 4, 5, 6].map(i => `<rect x="${170 + i * 30}" y="${-90 + i * 30}" width="${760 - i * 60}" height="${600 - i * 60}" rx="${300 - i * 30}"/>`).join('')}</g>`;
   return el;
 }
-export const logo = () => { const el = svg('svg', { viewBox: '0 0 32 32', fill: 'none', stroke: '#fff', 'stroke-width': 4, 'stroke-linecap': 'round', 'aria-hidden': 'true' }); el.innerHTML = '<path d="M6 9h20M6 16h13M6 23h7"/>'; return el; };
+export const logo = () => { const el = svg('svg', { viewBox: '8 8 48 48', fill: 'none', stroke: '#fff', 'stroke-width': 4.5, 'stroke-linecap': 'round', 'aria-hidden': 'true' }); el.innerHTML = '<path d="M45.5 12.65H26.6a11.25 11.25 0 0 0 0 22.5H37.4a4.95 4.95 0 0 1 0 9.9H18.5M45.5 18.95H26.6a4.95 4.95 0 0 0 0 9.9H37.4a11.25 11.25 0 0 1 0 22.5H18.5"/>'; return el; };
 
 export function avatar(member, cls = '', me = false) {
   const words = member.name.replace(/\(.*?\)/g, ' ').trim().split(/[\s-]+/).filter(Boolean);
