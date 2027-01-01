@@ -1,43 +1,62 @@
 # Sportgruppe
 
-App für eine Sportgruppe: Einladungslink teilen, Aktivitäten mit Screenshot eintragen, laufende Rangliste.
+Eine Gruppe sammelt gemeinsam Kilometer. Wer die Gruppe erstellt, verschickt einen Einladungslink.
+Die Teilnehmer tragen ihre Aktivitäten ein und belegen sie mit einem Screenshot.
+Die Rangliste zeigt laufend, wer vorne liegt.
 
-**Testversion:** https://jojo-oss-sys.github.io/sportgruppe/
+Öffentliche Adresse: https://sportgruppe.threefold-cord-server.workers.dev
 
-Die Testversion läuft auf GitHub Pages ganz ohne Server. Alle Eingaben bleiben im jeweiligen Browser,
-gemeinsame Gruppen mit Einladungslink gibt es nur mit dem Server (siehe unten).
+## Punkte
 
-## Starten
+Punkte = Kilometer mal Gewichtung der Sportart. Inliner ist der Maßstab.
 
-Doppelklick auf `start.cmd` oder `npm start`, dann http://localhost:3000 öffnen.
-Nötig ist nur Node.js ab Version 22.13, es werden keine weiteren Pakete installiert.
+| Sportart  | 1 km zählt |
+|-----------|------------|
+| Inliner   | 1 Punkt    |
+| Joggen    | 1,5 Punkte |
+| Schwimmen | 5 Punkte   |
+| Fahrrad   | 0,5 Punkte |
+| E-Bike    | 0,2 Punkte |
 
-## Punkte pro Kilometer
+Das ist die Vorbelegung jeder neuen Gruppe. Die Leitung kann in der App unter „Verwalten“
+Gewichtungen ändern, Sportarten hinzufügen (höchstens 8), ausblenden oder löschen.
+Eine Änderung gilt sofort, auch für alle bisherigen Einträge.
 
-| Sportart | Punkte pro km | 1 Stunde Hobbytempo |
-|---|---|---|
-| Schwimmen | 40 | 2,3 km = 92 |
-| Laufen | 10 | 10 km = 100 |
-| Inliner | 5 | 17 km = 85 |
-| Fahrrad | 4 | 22 km = 88 |
+## Was die App kann
 
-Die Leitung kann die Werte in der App unter „Verwalten“ ändern. Die Standardwerte stehen in `public/scoring.js`.
+- Übersicht mit Treppchen, eigenem Stand, Serie (Wochen in Folge), Gruppenziel und letzten Einträgen
+- Rangliste nach Woche, Monat oder gesamt, nach Punkten oder Kilometern, je Sportart
+- Einträge mit Screenshot, Applaus, Prüfhinweis bei ungewöhnlich hohem Tempo
+- Statistik: Punkte pro Woche, Anteil der Sportarten, Bestmarken
+- Leitung: Sportarten und Gewichtung, Gruppenziel, Beitritt öffnen oder schließen, Einträge nicht werten,
+  Teilnehmer zur Leitung machen, neuen Zugangslink ausstellen, entfernen, Einträge als Tabelle herunterladen, Gruppe löschen
+- Ohne Passwort: Jedes Gerät merkt sich die Anmeldung. Unter „Mein Zugang“ gibt es einen persönlichen Link für weitere Geräte.
 
-## Für Teilnehmer außerhalb des eigenen WLANs
+## Technik
 
-Die App muss dafür auf einem Server mit HTTPS und dauerhaftem Speicher laufen. Ein `Dockerfile` liegt bei:
+- Cloudflare Worker (`src/worker.js`) liefert die Seiten aus `public/` und die Schnittstelle unter `/api/`.
+- Alle Daten und Screenshots liegen in der Cloudflare-Datenbank D1 „sportgruppe“ (Standort EU),
+  im Cloudflare-Konto „ThreefoldCord“. Die Tabellen legt der Server beim ersten Aufruf selbst an.
+- Screenshots werden im Browser auf höchstens 700 KB verkleinert. Die Datenbank fasst im kostenlosen Tarif
+  500 MB, das reicht für einige tausend Screenshots.
+- Grenzen gegen Missbrauch: 20 neue Gruppen und 40 Beitritte je Anschluss und Tag, 200 Teilnehmer je Gruppe,
+  30 Einträge je Person und Tag, derselbe Screenshot nur einmal je Gruppe.
+- `public/scoring.js` enthält die Rechenregeln, gemeinsam für Server, Browser und Tests.
 
-    docker build -t sportgruppe .
-    docker run -d -p 3000:3000 -v sportgruppe-daten:/data sportgruppe
+## Befehle
 
-Datenbank und Screenshots liegen im Ordner `data` (im Container `/data`). Diesen Ordner sichern.
+```
+npm install        einmalig
+npm run dev        lokal starten, dann http://localhost:8787 öffnen
+npm test           automatische Tests (startet dafür einen eigenen lokalen Server)
+npm run deploy     neue Version bei Cloudflare veröffentlichen
+node scripts/make-icons.js   App-Symbole neu erzeugen
+```
 
-| Variable | Bedeutung | Standard |
-|---|---|---|
-| `PORT` | Port | 3000 |
-| `DATA_DIR` | Speicherort | `./data` |
-| `DEMO` | `1` zeigt den Knopf „Beispielgruppe“ auch öffentlich | aus |
+Für `npm run deploy` muss `npx wrangler login` einmal ausgeführt sein.
+Konto und Datenbank stehen in `wrangler.jsonc`.
 
-## Tests
+## Schriften
 
-    npm test
+Barlow und Barlow Condensed, SIL Open Font License, siehe `public/fonts/LICENSE.txt`.
+Die Schriften liegen in der App selbst, es wird nichts von fremden Servern geladen.

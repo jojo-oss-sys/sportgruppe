@@ -1,12 +1,14 @@
 {
   "name": "sportgruppe",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning server.js",
-    "build:pages": "node scripts/build-pages.js",
-    "test": "node --disable-warning=ExperimentalWarning --test"
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
   }
 }
