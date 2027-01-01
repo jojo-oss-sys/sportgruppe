@@ -6,13 +6,14 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_SPORTS, ranking, pointsFor, parseNumber, periodStart, streak, weekly, records, suspicious } from '../public/scoring.js';
+import { interpret } from '../src/recognize.js';
 
 // Der Server läuft für die Tests lokal mit einer eigenen, leeren Datenbank.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-'));
 let proc, base;
 before(async () => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-  proc = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', dir, '--log-level', 'error', '--show-interactive-dev-session=false'],
+  proc = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'dev', '--config', 'test/wrangler.jsonc', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', dir, '--log-level', 'error', '--show-interactive-dev-session=false'],
     { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' } });
   base = `http://127.0.0.1:${port}`;
   for (let i = 0; ; i++) {
@@ -80,6 +81,36 @@ test('Rangliste, Serie, Wochen und Bestmarken', () => {
   assert.deepEqual(r.find(x => x.kind === 'serie'), { kind: 'serie', member: 'a', weeks: 3 });
   assert.equal(r.find(x => x.kind === 'weit' && x.sport === byName('Joggen')).km, 10);
   assert.ok(suspicious({ km: 30, minutes: 60 }, S[1])); assert.ok(!suspicious({ km: 30, minutes: 60 }, { maxSpeed: null }));
+});
+
+test('Ausgelesene Werte umrechnen und prüfen', () => {
+  const read = (o, taken = '2027-01-01', today = taken) => { const r = interpret({ sport: 'Joggen', distance: '10', unit: 'km', ...o }, S, taken, today); return [r.sport, r.km, r.minutes, r.date]; };
+  const km = (distance, unit) => read({ distance, unit })[1];
+  assert.deepEqual([km('8,42', 'km'), km('10.05', 'km'), km('1.234,5', 'm'), km('1.500', 'm'), km('2,150', 'm'), km('750', 'Meter'), km('6.20', 'Miles'), km('24,9', 'Kilometer')],
+    [8.42, 10.05, 1.235, 1.5, 2.15, 0.75, 9.978, 24.9]);
+  assert.deepEqual([km('8', 'kcal'), km('', 'km'), km(null, null), km('5000', 'km')], [null, null, null, null]);
+  assert.equal(read({ hours: 1, minutes: 5, seconds: 43 })[2], 66); assert.equal(read({ hours: 99 })[2], null);
+  const date = (o, ...d) => read(o, ...d)[3];
+  assert.equal(date({ relative_day: 'heute' }), '2027-01-01'); assert.equal(date({ relative_day: 'Yesterday' }), '2026-12-31');
+  assert.equal(date({ relative_day: 'heute' }, '2026-12-20', '2027-01-01'), '2026-12-20', 'älterer Screenshot');
+  assert.equal(date({ day: 26, month: 12 }), '2026-12-26', 'ohne Jahr: letztes Jahr'); assert.equal(date({ day: 28, month: 12, year: 26 }), '2026-12-28');
+  assert.equal(date({ day: 31, month: 2, year: 2026 }), null); assert.equal(date({ day: 5, month: 1, year: 2027 }), null, 'Zukunft'); assert.equal(date({}), null);
+  assert.equal(read({ sport: 'Tauchen' })[0], null);
+  for (const x of [null, 'Unsinn', {}, { sport: null, distance: null, minutes: 20, relative_day: 'heute' }]) assert.deepEqual(interpret(x, S, '2027-01-01', '2027-01-01'), { sport: null, km: null, minutes: null, date: null });
+});
+test('Auslesen: nur für Mitglieder, speichert nichts, mit Tagesgrenze', async () => {
+  const c = client('10.0.0.7'), { code } = (await c('POST', '/api/groups', { name: 'Lesen', person: 'Ada' })).body, g = `/api/g/${code}`;
+  const form = (file, o = {}) => { const f = new FormData(); for (const [k, v] of Object.entries({ today: '2026-12-31', taken: '2026-12-30', ...o })) f.set(k, v); if (file) f.set('file', file, 'a.png'); return f; };
+  const s = (await c('GET', g)).body, run = s.sports.find(x => x.name === 'Joggen').id;
+  assert.deepEqual((await c('POST', g + '/read', form(png(1)))).body, { sport: run, km: 8.42, minutes: 46, date: '2026-12-29' });
+  assert.equal((await client('10.0.0.8')('POST', g + '/read', form(png(1)))).status, 401);
+  assert.equal((await c('POST', g + '/read', form())).status, 400);
+  assert.equal((await c('POST', g + '/read', form(new Blob(['<svg onload=1>'.repeat(3)])))).status, 400);
+  assert.equal((await c('POST', g + '/read', form(png('kaputt')))).status, 503);
+  const after = (await c('GET', g)).body;
+  assert.equal(after.version, s.version); assert.equal(after.activities.length, 0);
+  const rest = await Promise.all(Array.from({ length: 39 }, () => c('POST', g + '/read', form(png(1))).then(r => r.status)));
+  assert.equal(rest.filter(x => x === 200).length, 38); assert.equal(rest.filter(x => x === 429).length, 1);
 });
 
 test('Ablauf: Gruppe, Beitritt, Einträge, Nachweis und Rechte', async () => {

@@ -14,5 +14,7 @@
 	"d1_databases": [
 		{ "binding": "DB", "database_name": "sportgruppe", "database_id": "1ea9bbbb-b663-4029-8403-5f2c30cfa166" }
 	],
+	// Liest die Werte aus den Screenshots
+	"ai": { "binding": "AI", "remote": true },
 	"observability": { "enabled": true }
 }

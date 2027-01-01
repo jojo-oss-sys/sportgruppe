@@ -273,6 +273,11 @@ dialog::backdrop{background:rgb(20 12 8/.62)}
 .pick.icons label{padding:12px 0}
 .drop{border:2px dashed var(--edge);border-radius:14px;padding:14px;display:grid;gap:10px;justify-items:start}
 .drop.over{background:var(--panel)}
+.drop [role=status]{color:var(--ink);font-weight:600}.drop [role=status]:empty{display:none}
+.drop.reading{border-color:var(--ink);border-style:solid}
+@media(prefers-reduced-motion:no-preference){.drop.reading img{animation:lesen 1.1s ease-in-out infinite alternate}}
+@keyframes lesen{to{opacity:.45}}
+input.auto,.pick.auto label:has(:checked){border-color:var(--good);box-shadow:inset 0 0 0 1px var(--good)}
 .drop img{max-height:170px;max-width:100%;border-radius:8px}
 input[type=file]{font-size:15px;max-width:100%}
 input::file-selector-button{font:inherit;font-weight:600;min-height:44px;margin-right:12px;border-radius:999px;border:1.5px solid var(--edge);background:var(--card);color:inherit;padding:8px 16px;cursor:pointer}

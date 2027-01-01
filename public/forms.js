@@ -35,25 +35,29 @@ function parseMinutes(text) {
 }
 
 // ---------- Aktivität eintragen oder ändern ----------
+// Neuer Eintrag: Nach der Bildauswahl füllt die App die Felder aus dem Screenshot aus.
+// Was jemand selbst eingetippt hat, bleibt unangetastet.
 export function activityDialog(ctx, old) {
   const s = ctx.state, code = ctx.code, today = isoDate(new Date());
   const sports = s.sports.filter(k => k.active || k.id === old?.sport);
   const first = old?.sport || s.activities.find(a => a.member === s.me.id && sports.some(k => k.id === a.sport))?.sport || sports[0].id;
   const oldSport = old && sports.find(k => k.id === old.sport);
-  let image = null, busy = null, url = '';
+  let image = null, busy = null, url = '', turn = 0;
+  const touched = new Set();
 
   const err = errorLine(), kmLabel = h('label', { htmlFor: 'a-km' });
-  const km = h('input', { id: 'a-km', inputMode: 'decimal', autocomplete: 'off', required: true, oninput: calc,
+  const km = h('input', { id: 'a-km', inputMode: 'decimal', autocomplete: 'off', required: true, oninput: () => { own('km', km); calc(); },
     value: old ? plain(oldSport.unit === 'm' ? Math.round(old.km * 1e6) / 1e3 : old.km) : '' });
-  const minutes = h('input', { inputMode: 'numeric', autocomplete: 'off', value: old?.minutes ? String(old.minutes) : '' });
-  const date = h('input', { type: 'date', required: true, max: today, value: old?.date || today });
+  const minutes = h('input', { inputMode: 'numeric', autocomplete: 'off', oninput: () => own('minutes', minutes), value: old?.minutes ? String(old.minutes) : '' });
+  const date = h('input', { type: 'date', required: true, max: today, oninput: () => own('date', date), value: old?.date || today });
   const note = h('input', { maxLength: 200, autocomplete: 'off', value: old?.note || '' });
   const left = h('span', {}), right = h('b', {});
   const preview = h('img', { alt: 'Vorschau des Screenshots', hidden: !old, src: old ? `/api/g/${code}/img/${old.img}` : undefined });
   const status = h('p', { className: 'hint', role: 'status' });
   const fileInput = h('input', { type: 'file', id: 'a-file', accept: 'image/*', onchange: e => pick(e.target.files[0]) });
   const save = h('button', { className: 'btn primary' }, old ? 'Änderung speichern' : 'Eintragen');
-  const radios = sports.map(k => h('label', {}, h('input', { type: 'radio', name: 'sport', value: k.id, checked: k.id === first, onchange: calc }), tile(k), k.name));
+  const radios = sports.map(k => h('label', {}, h('input', { type: 'radio', name: 'sport', value: k.id, checked: k.id === first, onchange: () => { own('sport', picks); calc(); } }), tile(k), k.name));
+  const picks = h('div', { className: 'pick' }, radios);
   const drop = h('div', { className: 'drop',
     ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
     ondrop: e => { e.preventDefault(); drop.classList.remove('over'); pick(e.dataTransfer.files[0]); } }, preview, fileInput, status);
@@ -67,14 +71,46 @@ export function activityDialog(ctx, old) {
     left.textContent = `${k.name}: 1 km zählt ${points(k.weight)}`;
     right.textContent = d > 0 ? `${nf(pointsFor(d, k.weight), 2)} Punkte` : '–';
   }
+  function own(name, el) { touched.add(name); el.classList.remove('auto'); }
   function pick(f) {
     if (!f) return;
-    err.textContent = ''; status.textContent = 'Bild wird vorbereitet …';
+    const mine = ++turn;
+    err.textContent = ''; status.textContent = 'Bild wird vorbereitet …'; drop.classList.remove('reading');
     busy = shrink(f).then(b => {
+      if (mine !== turn) return;
       image = b; URL.revokeObjectURL(url); url = URL.createObjectURL(b);
-      preview.src = url; preview.hidden = false; status.textContent = `Screenshot ist bereit (${nf(b.size / 1024, 0)} KB).`;
-    }).catch(e => { image = null; fileInput.value = ''; status.textContent = ''; err.textContent = e.message; if (!old) preview.hidden = true; });
+      preview.src = url; preview.hidden = false; status.textContent = 'Screenshot ist bereit.';
+      if (!old) read(b, f, mine);
+    }).catch(e => { if (mine !== turn) return; image = null; fileInput.value = ''; status.textContent = ''; err.textContent = e.message; if (!old) preview.hidden = true; });
   }
+  async function read(blob, original, mine) {
+    drop.classList.add('reading'); status.textContent = 'Werte werden aus dem Screenshot gelesen …';
+    const f = new FormData(), made = original.lastModified ? isoDate(new Date(original.lastModified)) : today;
+    f.set('file', blob, 'nachweis.jpg'); f.set('today', today); f.set('taken', made < today ? made : today); // „Heute“ auf dem Bild meint den Aufnahmetag
+    let r = null, problem = '';
+    try { r = await call('POST', `g/${code}/read`, f); } catch (e) { problem = e.message; }
+    if (mine !== turn) return; // inzwischen anderes Bild gewählt oder schon gespeichert
+    drop.classList.remove('reading');
+    r ??= { sport: null, km: null, minutes: null, date: null };
+    const set = (name, el, value, empty) => { if (touched.has(name)) return; el.value = value ?? empty; el.classList.toggle('auto', value !== null); };
+    const k = sports.find(x => x.id === r.sport);
+    if (!touched.has('sport')) {
+      if (k) form.querySelector(`input[name=sport][value="${k.id}"]`).checked = true;
+      picks.classList.toggle('auto', !!k);
+    }
+    set('km', km, r.km === null ? null : plain(sport().unit === 'm' ? Math.round(r.km * 1e6) / 1e3 : r.km), '');
+    set('minutes', minutes, r.minutes === null ? null : String(r.minutes), '');
+    set('date', date, r.date, today);
+    calc();
+    const missing = [['sport', 'Sportart', k], ['km', 'Strecke', r.km], ['minutes', 'Dauer', r.minutes], ['date', 'Datum', r.date]]
+      .filter(([name, , value]) => !value && !touched.has(name)).map(x => x[1]);
+    status.textContent = problem || (!k && r.km === null ? 'Auf dem Bild war keine Aktivität zu erkennen. Bitte die Werte selbst eintragen.'
+      : missing.length ? `Ausgelesen. Nicht erkannt: ${missing.join(', ')}. Bitte ergänzen und den Rest kurz prüfen.`
+        : 'Ausgelesen. Bitte kurz prüfen, ob alles stimmt.');
+  }
+  const shot = h('div', { className: 'field' }, h('label', { htmlFor: 'a-file' }, 'Screenshot als Nachweis'), drop,
+    h('p', { className: 'hint' }, old ? 'Nur wählen, wenn du den Screenshot ersetzen möchtest.'
+      : 'Zum Beispiel aus Strava, Komoot, Garmin oder deiner Uhr. Eine KI bei Cloudflare liest daraus die Werte und füllt das Formular aus. Alle in der Gruppe können das Bild sehen.'));
   const form = h('form', {
     onpaste: e => { const f = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith('image/')); if (f) { e.preventDefault(); pick(f); } },
     onsubmit: e => {
@@ -85,6 +121,7 @@ export function activityDialog(ctx, old) {
         if (!(d > 0)) throw new Error(k.unit === 'm' ? 'Bitte die Strecke in Metern angeben, zum Beispiel 1500.' : 'Bitte die Strecke in Kilometern angeben, zum Beispiel 8,5.');
         if (Number.isNaN(min)) throw new Error('Bitte die Dauer in Minuten angeben, zum Beispiel 45 oder 1:15.');
         if (!old && !image) throw new Error('Bitte einen Screenshot als Nachweis anhängen.');
+        if (drop.classList.contains('reading')) { turn++; drop.classList.remove('reading'); status.textContent = 'Screenshot ist bereit.'; } // es gilt, was jetzt im Formular steht
         const f = new FormData();
         f.set('sport', k.id); f.set('km', String(d)); f.set('date', date.value); f.set('note', note.value);
         if (min) f.set('minutes', String(min));
@@ -94,13 +131,12 @@ export function activityDialog(ctx, old) {
         toast(old ? 'Eintrag geändert.' : `Eingetragen: ${nf(pointsFor(d, k.weight), 2)} Punkte für dich.`);
       });
     } },
-    h('fieldset', {}, h('legend', {}, 'Sportart'), h('div', { className: 'pick' }, radios)),
+    !old && shot,
+    h('fieldset', {}, h('legend', {}, 'Sportart'), picks),
     h('div', { className: 'two' }, h('div', { className: 'field' }, kmLabel, km), field('a-min', 'Dauer in Minuten', minutes, 'Freiwillig, z. B. 45 oder 1:15')),
     h('div', { className: 'calc', 'aria-live': 'polite' }, left, right),
     h('div', { className: 'two' }, field('a-date', 'Datum', date), field('a-note', 'Notiz', note, 'Freiwillig')),
-    h('div', { className: 'field' }, h('label', { htmlFor: 'a-file' }, 'Screenshot als Nachweis'), drop,
-      h('p', { className: 'hint' }, old ? 'Nur wählen, wenn du den Screenshot ersetzen möchtest.' : 'Zum Beispiel aus Strava, Komoot, Garmin oder deiner Uhr. Alle in der Gruppe können ihn sehen. Das Bild wird vor dem Hochladen verkleinert.')),
-    err, buttons(save, cancel()));
+    old && shot, err, buttons(save, cancel()));
   openDialog(old ? 'Eintrag bearbeiten' : 'Aktivität eintragen', form);
   calc();
 }

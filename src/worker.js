@@ -1,9 +1,12 @@
 // Sportgruppe: Server als Cloudflare Worker. Alle Daten und Screenshots liegen in der D1-Datenbank.
 import { DEFAULT_SPORTS, ICONS, MAX_SPORTS, isoDate } from '../public/scoring.js';
+import { recognize } from './recognize.js';
 
 const MAX_IMAGE = 800 * 1024; // die App verkleinert Bilder vor dem Hochladen
 const MAX_MEMBERS = 200;
 const MAX_ENTRIES_PER_DAY = 30;
+const MAX_READS_PER_DAY = 40; // Screenshots auslesen, je Person
+const MAX_READS_TOTAL = 800; // alle Gruppen zusammen, bleibt so im kostenlosen Tageskontingent von Workers AI
 const DUPLICATE = 'Dieser Screenshot wurde in der Gruppe schon einmal eingereicht.';
 
 const SCHEMA = [
@@ -88,13 +91,16 @@ async function memberStmt(db, code, name, admin) {
   const id = newId(), token = newToken();
   return { id, token, stmt: q(db, 'INSERT INTO members (id, code, name, admin, token_hash, created) VALUES (?,?,?,?,?,?)', id, code, name, admin, await sha(token), new Date().toISOString()) };
 }
-// Zählt Versuche je Anschluss und Tag. Gespeichert wird nur ein Prüfwert, nicht die Adresse.
-async function throttle(ctx, what, max) {
-  const day = new Date().toISOString().slice(0, 10);
-  const key = await sha(`${what}|${ctx.req.headers.get('CF-Connecting-IP') || 'lokal'}|${day}`);
+// Zählt Versuche je Tag. Gespeichert wird nur ein Prüfwert.
+async function tally(ctx, what, who) {
+  const day = new Date().toISOString().slice(0, 10), key = await sha(`${what}|${who}|${day}`);
   const r = await one(ctx.db, 'INSERT INTO limits (key, day, n) VALUES (?,?,1) ON CONFLICT(key) DO UPDATE SET n=n+1 RETURNING n', key, day);
   if (r.n === 1) ctx.wait(q(ctx.db, 'DELETE FROM limits WHERE day < ?', day).run());
-  if (r.n > max) throw new Fail(429, 'Zu viele Versuche von diesem Anschluss. Bitte morgen noch einmal probieren.');
+  return r.n;
+}
+async function throttle(ctx, what, max) {
+  if (await tally(ctx, what, ctx.req.headers.get('CF-Connecting-IP') || 'lokal') > max)
+    throw new Fail(429, 'Zu viele Versuche von diesem Anschluss. Bitte morgen noch einmal probieren.');
 }
 
 // ---------- Eingaben prüfen ----------
@@ -106,10 +112,20 @@ function sportInput(b) {
   if (maxSpeed !== null && !(maxSpeed > 0 && maxSpeed <= 300)) throw new Fail(400, 'Bitte die Tempo-Grenze prüfen.');
   return { name, weight, unit: b.unit === 'm' ? 'm' : 'km', icon: ICONS.includes(b.icon) ? b.icon : 'stern', maxSpeed, active: b.active === false ? 0 : 1 };
 }
-async function readActivity(ctx, sports, old) {
+async function readForm(ctx) {
   if (Number(ctx.req.headers.get('Content-Length') || 0) > MAX_IMAGE + 20000) throw new Fail(413, 'Das Bild ist zu groß.');
-  let form;
-  try { form = await ctx.req.formData(); } catch { throw new Fail(400, 'Ungültige Anfrage.'); }
+  try { return await ctx.req.formData(); } catch { throw new Fail(400, 'Ungültige Anfrage.'); }
+}
+async function readImage(form) {
+  const f = form.get('file');
+  if (!f || typeof f === 'string' || !f.size) return null;
+  if (f.size > MAX_IMAGE) throw new Fail(413, 'Das Bild ist zu groß.');
+  const data = await f.arrayBuffer(), type = imageType(new Uint8Array(data));
+  if (!type) throw new Fail(400, 'Bitte einen Screenshot als JPG, PNG, WebP oder GIF anhängen.');
+  return { data, type };
+}
+async function readActivity(ctx, sports, old) {
+  const form = await readForm(ctx);
   const sport = sports.find(s => s.id === form.get('sport'));
   if (!sport || (!sport.active && sport.id !== old?.sport)) throw new Fail(400, 'Bitte eine Sportart wählen.');
   const km = Math.round(Number(form.get('km')) * 1000) / 1000, maxKm = sport.unit === 'm' ? 100 : 1000;
@@ -120,14 +136,9 @@ async function readActivity(ctx, sports, old) {
   const date = String(form.get('date') ?? ''), t = validDate(date);
   if (!t) throw new Fail(400, 'Bitte ein gültiges Datum angeben.');
   if (t.getTime() > Date.now() + 14 * 3600e3) throw new Fail(400, 'Das Datum liegt in der Zukunft.');
-  let file = null;
-  const f = form.get('file');
-  if (f && typeof f !== 'string' && f.size) {
-    if (f.size > MAX_IMAGE) throw new Fail(413, 'Das Bild ist zu groß.');
-    const data = await f.arrayBuffer(), type = imageType(new Uint8Array(data));
-    if (!type) throw new Fail(400, 'Bitte einen Screenshot als JPG, PNG, WebP oder GIF anhängen.');
-    file = { data, type, hash: await sha(data) };
-  } else if (!old) throw new Fail(400, 'Bitte einen Screenshot als Nachweis anhängen.');
+  const file = await readImage(form);
+  if (file) file.hash = await sha(file.data);
+  else if (!old) throw new Fail(400, 'Bitte einen Screenshot als Nachweis anhängen.');
   return { sport: sport.id, km, minutes, date, note: clean(form.get('note')).slice(0, 200), file };
 }
 
@@ -351,6 +362,26 @@ async function api(ctx, p) {
     }
   }
 
+  // Screenshot auslesen: liefert nur Vorschläge fürs Formular und speichert nichts
+  if (what === 'read' && M === 'POST') {
+    const form = await readForm(ctx), file = await readImage(form);
+    if (!file) throw new Fail(400, 'Es fehlt ein Screenshot.');
+    const latest = new Date(Date.now() + 14 * 3600e3).toISOString().slice(0, 10); // „heute“ je nach Zeitzone
+    const day = (v, max) => { const s = String(v ?? ''); return validDate(s) && s <= max ? s : max; };
+    const today = day(form.get('today'), latest), taken = day(form.get('taken'), today);
+    if (await tally(ctx, 'lesen', me.id) > MAX_READS_PER_DAY || await tally(ctx, 'lesen', 'alle') > MAX_READS_TOTAL)
+      throw new Fail(429, 'Für heute ist das automatische Auslesen aufgebraucht. Bitte die Werte selbst eintragen.');
+    const sports = await all(db, 'SELECT * FROM sports WHERE code=? AND active=1', code);
+    let timer;
+    try {
+      return await Promise.race([recognize(ctx.ai, file, sports, taken, today),
+        new Promise((_, no) => { timer = setTimeout(() => no(new Error('Auslesen dauert zu lange')), 20000); })]);
+    } catch (e) {
+      console.error('Auslesen fehlgeschlagen:', e.message);
+      throw new Fail(503, 'Das automatische Auslesen klappt gerade nicht. Bitte die Werte selbst eintragen.');
+    } finally { clearTimeout(timer); }
+  }
+
   // Einträge
   if (what === 'activities') {
     const old = id ? await one(db, 'SELECT * FROM activities WHERE code=? AND id=?', code, id) : null, mine = old?.member === me.id;
@@ -400,7 +431,7 @@ export default {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
     const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
-    const ctx = { req, url, db: env.DB, headers, wait: p => ectx.waitUntil(p.catch(() => {})) };
+    const ctx = { req, url, db: env.DB, ai: env.AI, headers, wait: p => ectx.waitUntil(p.catch(() => {})) };
     try {
       // Änderungen nur von der eigenen Seite annehmen
       const origin = req.headers.get('Origin');

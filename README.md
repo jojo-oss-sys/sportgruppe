@@ -27,6 +27,8 @@ Eine Änderung gilt sofort, auch für alle bisherigen Einträge.
 - Übersicht mit Treppchen, eigenem Stand, Serie (Wochen in Folge), Gruppenziel und letzten Einträgen
 - Rangliste nach Woche, Monat oder gesamt, nach Punkten oder Kilometern, je Sportart
 - Einträge mit Screenshot, Applaus, Prüfhinweis bei ungewöhnlich hohem Tempo
+- Screenshot auslesen: Sportart, Strecke, Dauer und Datum füllen sich nach der Bildauswahl von selbst aus.
+  Die Person prüft die Werte und trägt erst dann ein.
 - Statistik: Punkte pro Woche, Anteil der Sportarten, Bestmarken
 - Leitung: Sportarten und Gewichtung, Gruppenziel, Beitritt öffnen oder schließen, Einträge nicht werten,
   Teilnehmer zur Leitung machen, neuen Zugangslink ausstellen, entfernen, Einträge als Tabelle herunterladen, Gruppe löschen
@@ -39,6 +41,9 @@ Eine Änderung gilt sofort, auch für alle bisherigen Einträge.
   im Cloudflare-Konto „ThreefoldCord“. Die Tabellen legt der Server beim ersten Aufruf selbst an.
 - Screenshots werden im Browser auf höchstens 700 KB verkleinert. Die Datenbank fasst im kostenlosen Tarif
   500 MB, das reicht für einige tausend Screenshots.
+- Das Auslesen (`src/recognize.js`) läuft über Cloudflare Workers AI mit dem Modell Gemma 4. Cloudflare speichert die
+  Bilder dabei nicht und trainiert damit keine KI. Ein Bild kostet rund 10 Neurons, kostenlos sind 10.000 am Tag für das
+  ganze Konto. Deshalb ist bei 800 Bildern am Tag Schluss, je Person bei 40. Danach trägt man von Hand ein.
 - Grenzen gegen Missbrauch: 20 neue Gruppen und 40 Beitritte je Anschluss und Tag, 200 Teilnehmer je Gruppe,
   30 Einträge je Person und Tag, derselbe Screenshot nur einmal je Gruppe.
 - `public/scoring.js` enthält die Rechenregeln, gemeinsam für Server, Browser und Tests.
@@ -47,8 +52,8 @@ Eine Änderung gilt sofort, auch für alle bisherigen Einträge.
 
 ```
 npm install        einmalig
-npm run dev        lokal starten, dann http://localhost:8787 öffnen
-npm test           automatische Tests (startet dafür einen eigenen lokalen Server)
+npm run dev        lokal starten, dann http://localhost:8787 öffnen (das Auslesen nutzt dabei die echte KI)
+npm test           automatische Tests (eigener lokaler Server, nachgestellte KI, ohne Kosten)
 npm run deploy     neue Version bei Cloudflare veröffentlichen
 node scripts/make-icons.js   App-Symbole neu erzeugen
 ```
